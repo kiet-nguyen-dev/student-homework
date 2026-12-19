@@ -60,6 +60,8 @@ export type AssignmentDocument = {
   durationMinutes: number;
   /** Minimum total points required to pass the exam. */
   passingScore: number;
+  /** Sum of question points; stored on `exams.max_score`. */
+  maxScore: number;
   instructions?: string;
   sections: AssignmentSection[];
   questions: AssignmentQuestion[];
@@ -86,21 +88,11 @@ export type AssignmentAttemptRecord = {
   userId: string;
   studentDisplayName: string;
   answers: Record<string, AnswerValue>;
-  examSnapshot: AssignmentDocument | null;
   autoScore: number;
-  maxAutoScore: number;
   teacherScore: number | null;
-  maxTeacherScore: number;
-  gradeAdjustment: number;
+  finalGrade: number;
+  maxScore: number;
   feedback: string | null;
   /** ISO timestamp of the attempt (`attempts.attempted_at`). */
   completedAt: string;
-};
-
-export type QuestionGrade = {
-  questionId: string;
-  questionType?: "short_text" | "essay";
-  teacherScore: number | null;
-  teacherFeedback: string | null;
-  maxPoints: number;
 };

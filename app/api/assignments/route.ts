@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { AssignmentDocument } from "@/lib/assignment-types";
 import {
-  deleteAssignmentFile,
+  deleteAssignment,
   loadAllAssignments,
   saveAssignment,
 } from "@/lib/assignments/loader";
@@ -42,8 +42,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid assignment" }, { status: 400 });
   }
 
-  await saveAssignment(doc, session.id);
-  return NextResponse.json({ ok: true });
+  try {
+    const result = await saveAssignment(doc, session.id);
+    return NextResponse.json({
+      ok: true,
+      id: result.id,
+      createdNewVersion: result.createdNewVersion,
+    });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not save the exam.",
+      },
+      { status: 503 },
+    );
+  }
 }
 
 export async function DELETE(request: Request) {
@@ -57,6 +73,6 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Missing id" }, { status: 400 });
   }
 
-  await deleteAssignmentFile(id);
+  await deleteAssignment(id);
   return NextResponse.json({ ok: true });
 }

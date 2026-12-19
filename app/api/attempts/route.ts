@@ -4,7 +4,7 @@ import { validateAssignmentAnswers } from "@/lib/assignments/answers";
 import { toStudentAttempt } from "@/lib/assignments/student-view";
 import { loadAssignmentById } from "@/lib/assignments/loader";
 import { getSession } from "@/lib/auth/session";
-import { computeAutoScore, computeTeacherMaxScore } from "@/lib/grading";
+import { computeAutoScore, computeExamMaxScore } from "@/lib/grading";
 
 type SubmitBody = {
   assignmentId?: unknown;
@@ -45,10 +45,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: validation.error }, { status: 400 });
   }
 
-  const { autoScore, maxAutoScore } = computeAutoScore(assignment, validation.answers);
+  const autoScore = computeAutoScore(assignment, validation.answers);
+  const maxScore = assignment.maxScore ?? computeExamMaxScore(assignment);
 
   if (body.mode === "practice") {
-    return NextResponse.json({ autoScore, maxAutoScore });
+    return NextResponse.json({ autoScore, maxScore });
   }
 
   if (body.mode !== "timed" || typeof body.sessionId !== "string") {
@@ -62,16 +63,15 @@ export async function POST(request: Request) {
       userId: session.id,
       studentDisplayName: session.displayName,
       answers: validation.answers,
-      examSnapshot: assignment,
       autoScore,
-      maxAutoScore,
-      maxTeacherScore: computeTeacherMaxScore(assignment),
+      maxScore,
     });
 
     return NextResponse.json({
       attempt: toStudentAttempt(attempt),
       autoScore,
-      maxAutoScore,
+      maxScore,
+      finalGrade: attempt.finalGrade,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";

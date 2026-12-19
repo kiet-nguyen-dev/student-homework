@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { StudentDashboard } from "@/components/student-dashboard";
 import { loadAllAssignments } from "@/lib/assignments/loader";
 import { getAttemptForStudent } from "@/lib/attempts/store";
@@ -13,6 +14,8 @@ type StudentHomePageProps = {
 export default async function StudentHomePage({
   searchParams,
 }: StudentHomePageProps) {
+  await connection();
+
   const params = await searchParams;
   const session = await getSession();
   const fullAssignments = await loadAllAssignments();

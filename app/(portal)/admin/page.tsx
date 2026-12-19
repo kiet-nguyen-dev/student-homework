@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { loadAllAssignments } from "@/lib/assignments/loader";
 
 export default async function AdminPage() {
+  // Assignment data is request-time data; do not query Supabase at build time.
+  await connection();
   const assignments = await loadAllAssignments();
 
   return (
@@ -12,7 +15,7 @@ export default async function AdminPage() {
             Quản lý đề (CRUD)
           </h1>
           <p className="mt-1 text-sm text-zinc-500">
-            Giáo viên và admin tạo, sửa, xóa đề. Nội dung JSON lưu trong database.
+            Dán JSON đề vào form. Lưu thẳng vào database, không tạo file local.
           </p>
         </div>
         <Link
@@ -31,7 +34,9 @@ export default async function AdminPage() {
           >
             <div>
               <p className="font-medium">{assignment.title}</p>
-              <p className="text-xs text-zinc-500">{assignment.id}.json</p>
+              <p className="text-xs text-zinc-500">
+                {assignment.id} · tối đa {assignment.maxScore} điểm
+              </p>
             </div>
             <Link
               href={`/admin/assignments/${assignment.id}`}
@@ -43,7 +48,7 @@ export default async function AdminPage() {
         ))}
         {!assignments.length ? (
           <li className="rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500">
-            Chưa có đề. Tạo file JSON hoặc bấm Tạo đề mới.
+            Chưa có đề. Bấm Tạo đề mới và dán JSON.
           </li>
         ) : null}
       </ul>

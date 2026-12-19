@@ -11,7 +11,6 @@ import type {
   StudentAssignmentDocument,
   StudentAssignmentQuestion,
 } from "@/lib/assignments/student-view";
-import { displayAssignmentTitle } from "@/lib/display-titles";
 import type { ExamMode } from "@/lib/exam-mode";
 import {
   clearTimedDraft,
@@ -28,7 +27,8 @@ type AssignmentWorkspaceProps = {
 
 type ReviewSnapshot = {
   autoScore: number;
-  maxAutoScore: number;
+  maxScore: number;
+  finalGrade: number;
   completedAt: string;
   saved: boolean;
 };
@@ -69,7 +69,7 @@ export function AssignmentWorkspace({
   previousAttempt,
   mode,
 }: AssignmentWorkspaceProps) {
-  const displayTitle = displayAssignmentTitle(assignment.id, assignment.title);
+  const displayTitle = assignment.title;
   const totalPoints = assignment.questions.reduce((sum, q) => sum + q.points, 0);
 
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>(
@@ -82,7 +82,8 @@ export function AssignmentWorkspace({
     mode === "view" && previousAttempt
       ? {
           autoScore: previousAttempt.autoScore,
-          maxAutoScore: previousAttempt.maxAutoScore,
+          maxScore: previousAttempt.maxScore,
+          finalGrade: previousAttempt.finalGrade,
           completedAt: previousAttempt.completedAt,
           saved: true,
         }
@@ -117,7 +118,8 @@ export function AssignmentWorkspace({
         previousAttempt
           ? {
               autoScore: previousAttempt.autoScore,
-              maxAutoScore: previousAttempt.maxAutoScore,
+              maxScore: previousAttempt.maxScore,
+              finalGrade: previousAttempt.finalGrade,
               completedAt: previousAttempt.completedAt,
               saved: true,
             }
@@ -278,7 +280,8 @@ export function AssignmentWorkspace({
       const payload = (await response.json()) as {
         error?: string;
         autoScore?: number;
-        maxAutoScore?: number;
+        maxScore?: number;
+        finalGrade?: number;
         attempt?: AssignmentAttemptRecord;
       };
 
@@ -288,7 +291,7 @@ export function AssignmentWorkspace({
 
       if (
         typeof payload.autoScore !== "number" ||
-        typeof payload.maxAutoScore !== "number"
+        typeof payload.maxScore !== "number"
       ) {
         throw new Error("The server did not return a valid score.");
       }
@@ -302,7 +305,11 @@ export function AssignmentWorkspace({
 
       setReview({
         autoScore: payload.autoScore,
-        maxAutoScore: payload.maxAutoScore,
+        maxScore: payload.maxScore,
+        finalGrade:
+          payload.attempt?.finalGrade ??
+          payload.finalGrade ??
+          payload.autoScore,
         completedAt: payload.attempt?.completedAt ?? new Date().toISOString(),
         saved: mode === "timed",
       });
@@ -395,9 +402,12 @@ export function AssignmentWorkspace({
               {review.saved ? "Saved result" : "Practice score"}
             </span>
             <strong>
-              {formatScore(review.autoScore)}/{formatScore(review.maxAutoScore)}
+              {formatScore(review.saved ? review.finalGrade : review.autoScore)}/
+              {formatScore(review.maxScore)}
             </strong>
-            <span className="exam-score-note">auto-scored</span>
+            <span className="exam-score-note">
+              {review.saved ? "final grade" : "auto-scored"}
+            </span>
           </div>
         ) : null}
       </div>
@@ -464,8 +474,8 @@ export function AssignmentWorkspace({
         <div className="exam-afterword">
           <p>
             {review.saved
-              ? `Saved on ${new Date(review.completedAt).toLocaleString()}. Auto-scored ${formatScore(review.autoScore)}/${formatScore(review.maxAutoScore)}. Short answers and essays are graded by the teacher.`
-              : `Practice score: ${formatScore(review.autoScore)}/${formatScore(review.maxAutoScore)}. Correct answers and grading keys are not sent to student devices.`}
+              ? `Saved on ${new Date(review.completedAt).toLocaleString()}. Auto ${formatScore(review.autoScore)}; final ${formatScore(review.finalGrade)}/${formatScore(review.maxScore)}. Short answers and essays are graded by the teacher.`
+              : `Practice auto-score: ${formatScore(review.autoScore)}/${formatScore(review.maxScore)}. Correct answers and grading keys are not sent to student devices.`}
           </p>
           <div className="exam-afterword-actions">
             {mode !== "view" ? (

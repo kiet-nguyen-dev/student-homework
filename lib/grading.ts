@@ -51,36 +51,40 @@ export function isTeacherGradedQuestion(
   return question.type === "short_text" || question.type === "essay";
 }
 
+export function computeExamMaxScore(assignment: AssignmentDocument) {
+  return assignment.questions.reduce((sum, question) => sum + question.points, 0);
+}
+
 export function computeAutoScore(
   assignment: AssignmentDocument,
   answers: Record<string, AnswerValue>,
 ) {
   let autoScore = 0;
-  let maxAutoScore = 0;
 
   for (const question of assignment.questions) {
     if (!isAutoGradedQuestion(question)) continue;
-    maxAutoScore += question.points;
     if (isAnswerCorrect(question, answers[question.id])) {
       autoScore += question.points;
     }
   }
 
-  return { autoScore, maxAutoScore };
+  return autoScore;
 }
 
-export function computeTeacherMaxScore(assignment: AssignmentDocument) {
-  return assignment.questions
-    .filter(isTeacherGradedQuestion)
-    .reduce((sum, question) => sum + question.points, 0);
+export function capFinalGrade(score: number, maxScore: number) {
+  if (!Number.isFinite(score) || !Number.isFinite(maxScore)) return 0;
+  return Math.min(Math.max(0, score), Math.max(0, maxScore));
 }
 
-export function computeTotalScore(input: {
+export function defaultFinalGrade(input: {
   autoScore: number;
   teacherScore: number | null;
-  gradeAdjustment: number;
+  maxScore: number;
 }) {
-  return input.autoScore + (input.teacherScore ?? 0) + input.gradeAdjustment;
+  return capFinalGrade(
+    input.autoScore + (input.teacherScore ?? 0),
+    input.maxScore,
+  );
 }
 
 export function getCorrectAnswerLabel(question: AssignmentQuestion): string {

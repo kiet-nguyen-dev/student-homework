@@ -55,15 +55,8 @@ export function toStudentAssignment(
   };
 }
 
-/**
- * Attempt snapshots contain the answer key and are retained for teacher
- * grading. Never serialize that snapshot into a student page or API response.
- */
 export function toStudentAttempt(
   attempt: AssignmentAttemptRecord,
 ): AssignmentAttemptRecord {
-  return {
-    ...attempt,
-    examSnapshot: null,
-  };
+  return attempt;
 }
