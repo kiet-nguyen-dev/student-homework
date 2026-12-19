@@ -6,8 +6,14 @@ const COOKIE_NAME = "app_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8;
 
 function getSecret() {
-  const secret =
-    process.env.AUTH_SECRET ?? "dev-only-change-in-production-secret";
+  const secret = process.env.AUTH_SECRET?.trim();
+
+  if (!secret || secret.length < 32) {
+    throw new Error(
+      "AUTH_SECRET must be configured with at least 32 characters before creating or verifying sessions.",
+    );
+  }
+
   return new TextEncoder().encode(secret);
 }
 
