@@ -21,9 +21,10 @@ alter table public.exam_sessions enable row level security;
 revoke all on public.exam_sessions from anon, authenticated;
 grant all on public.exam_sessions to postgres, service_role;
 
--- Reuse an unexpired in-progress session. A completed or expired session gets
--- a fresh start/deadline. The unique constraint and upsert make concurrent
--- start requests for the same student/exam idempotent.
+-- Reuse an in-progress session. A completed session may be restarted as a
+-- new attempt; an expired, unsubmitted session remains expired and cannot be
+-- renewed by refreshing the page. The unique constraint/upsert make start
+-- requests idempotent.
 create or replace function public.start_exam_session(
   p_exam_id text,
   p_user_id text,
@@ -56,19 +57,19 @@ begin
   set
     started_at = case
       when exam_sessions.submitted_at is not null
-        or exam_sessions.deadline_at <= v_now
+        
       then excluded.started_at
       else exam_sessions.started_at
     end,
     deadline_at = case
       when exam_sessions.submitted_at is not null
-        or exam_sessions.deadline_at <= v_now
+        
       then excluded.deadline_at
       else exam_sessions.deadline_at
     end,
     submitted_at = case
       when exam_sessions.submitted_at is not null
-        or exam_sessions.deadline_at <= v_now
+        
       then null
       else exam_sessions.submitted_at
     end
@@ -168,4 +169,122 @@ revoke all on function public.save_attempt_grading(
 ) from public, anon, authenticated;
 grant execute on function public.save_attempt_grading(
   uuid, numeric, numeric, numeric, numeric, numeric, text, text, timestamptz, jsonb
+) to service_role;
+
+
+-- Check the database deadline and persist the attempt, score, and submitted
+-- marker in one transaction. A request cannot win a race against the deadline
+-- between the application check and the persistence operation.
+create or replace function public.submit_exam_attempt(
+  p_session_id uuid,
+  p_exam_id text,
+  p_user_id text,
+  p_student_display_name text,
+  p_answers jsonb,
+  p_exam_snapshot jsonb,
+  p_auto_score numeric,
+  p_auto_max numeric,
+  p_teacher_max numeric
+)
+returns public.attempts
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_session public.exam_sessions%rowtype;
+  v_attempt public.attempts%rowtype;
+begin
+  select *
+    into v_session
+    from public.exam_sessions
+   where id = p_session_id
+     and exam_id = p_exam_id
+     and user_id = p_user_id
+   for update;
+
+  if not found then
+    raise exception 'Exam session not found';
+  end if;
+
+  if v_session.submitted_at is not null then
+    raise exception 'Exam session already submitted';
+  end if;
+
+  if v_now > v_session.deadline_at then
+    raise exception 'Exam deadline has passed';
+  end if;
+
+  insert into public.attempts (
+    exam_id,
+    user_id,
+    student_display_name,
+    attempted_at,
+    answers_snapshot,
+    exam_snapshot
+  )
+  values (
+    p_exam_id,
+    p_user_id,
+    p_student_display_name,
+    v_now,
+    p_answers,
+    p_exam_snapshot
+  )
+  on conflict (exam_id, user_id) do update set
+    student_display_name = excluded.student_display_name,
+    attempted_at = excluded.attempted_at,
+    answers_snapshot = excluded.answers_snapshot,
+    exam_snapshot = excluded.exam_snapshot
+  returning * into v_attempt;
+
+  delete from public.attempt_question_grades
+   where attempt_id = v_attempt.id;
+
+  insert into public.attempt_grades (
+    attempt_id,
+    auto_score,
+    auto_max,
+    teacher_score,
+    teacher_max,
+    adjustment,
+    feedback,
+    graded_by,
+    graded_at
+  )
+  values (
+    v_attempt.id,
+    p_auto_score,
+    p_auto_max,
+    null,
+    p_teacher_max,
+    0,
+    null,
+    null,
+    null
+  )
+  on conflict (attempt_id) do update set
+    auto_score = excluded.auto_score,
+    auto_max = excluded.auto_max,
+    teacher_score = null,
+    teacher_max = excluded.teacher_max,
+    adjustment = 0,
+    feedback = null,
+    graded_by = null,
+    graded_at = null;
+
+  update public.exam_sessions
+     set submitted_at = v_now
+   where id = v_session.id;
+
+  return v_attempt;
+end;
+$$;
+
+revoke all on function public.submit_exam_attempt(
+  uuid, text, text, text, jsonb, jsonb, numeric, numeric, numeric
+) from public, anon, authenticated;
+grant execute on function public.submit_exam_attempt(
+  uuid, text, text, text, jsonb, jsonb, numeric, numeric, numeric
 ) to service_role;

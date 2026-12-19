@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { saveLatestAttempt } from "@/lib/attempts/store";
-import { getExamSession, markExamSessionSubmitted } from "@/lib/attempts/session-store";
+import { saveTimedAttempt } from "@/lib/attempts/store";
 import { validateAssignmentAnswers } from "@/lib/assignments/answers";
 import { toStudentAttempt } from "@/lib/assignments/student-view";
 import { loadAssignmentById } from "@/lib/assignments/loader";
@@ -49,7 +48,6 @@ export async function POST(request: Request) {
   const { autoScore, maxAutoScore } = computeAutoScore(assignment, validation.answers);
 
   if (body.mode === "practice") {
-    // Practice receives only an aggregate score, never correct answers or keys.
     return NextResponse.json({ autoScore, maxAutoScore });
   }
 
@@ -58,19 +56,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const examSession = await getExamSession(body.sessionId, session.id);
-    if (!examSession || examSession.assignmentId !== assignment.id) {
-      return NextResponse.json({ error: "Exam session not found." }, { status: 404 });
-    }
-    if (examSession.submittedAt) {
-      return NextResponse.json({ error: "This exam session has already been submitted." }, { status: 409 });
-    }
-    if (Date.now() > new Date(examSession.deadlineAt).getTime()) {
-      return NextResponse.json({ error: "The exam deadline has passed. The server cannot accept this submission." }, { status: 409 });
-    }
-
-    const completedAt = new Date().toISOString();
-    const attempt = await saveLatestAttempt({
+    const attempt = await saveTimedAttempt({
+      sessionId: body.sessionId,
       assignmentId: assignment.id,
       userId: session.id,
       studentDisplayName: session.displayName,
@@ -79,20 +66,25 @@ export async function POST(request: Request) {
       autoScore,
       maxAutoScore,
       maxTeacherScore: computeTeacherMaxScore(assignment),
-      completedAt,
     });
-
-    await markExamSessionSubmitted(examSession.id, session.id, completedAt);
 
     return NextResponse.json({
       attempt: toStudentAttempt(attempt),
       autoScore,
       maxAutoScore,
     });
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const isConflict =
+      message.includes("deadline has passed") ||
+      message.includes("already submitted");
     return NextResponse.json(
-      { error: "Could not complete the exam because a required database operation failed. Please contact your teacher." },
-      { status: 503 },
+      {
+        error: isConflict
+          ? "The exam deadline has passed or this session was already submitted."
+          : "Could not complete the exam because a required database operation failed. Please contact your teacher.",
+      },
+      { status: isConflict ? 409 : 503 },
     );
   }
 }

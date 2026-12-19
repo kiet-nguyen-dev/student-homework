@@ -167,6 +167,67 @@ async function saveAggregateAndQuestionGrades(input: {
   }
 }
 
+export async function saveTimedAttempt(input: {
+  sessionId: string;
+  assignmentId: string;
+  userId: string;
+  studentDisplayName: string;
+  answers: Record<string, AnswerValue>;
+  examSnapshot: AssignmentDocument;
+  autoScore: number;
+  maxAutoScore: number;
+  maxTeacherScore: number;
+}): Promise<AssignmentAttemptRecord> {
+  if (!canUseDatabase()) {
+    throw new Error("Timed exam submission requires a configured Supabase database.");
+  }
+
+  const supabase = createDataClient();
+  const { data, error } = await supabase.rpc("submit_exam_attempt", {
+    p_session_id: input.sessionId,
+    p_exam_id: input.assignmentId,
+    p_user_id: input.userId,
+    p_student_display_name: input.studentDisplayName,
+    p_answers: input.answers,
+    p_exam_snapshot: input.examSnapshot,
+    p_auto_score: input.autoScore,
+    p_auto_max: input.maxAutoScore,
+    p_teacher_max: input.maxTeacherScore,
+  });
+
+  if (error) {
+    throw new Error(`Could not submit the timed exam: ${error.message}`);
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    id: string;
+    exam_id: string;
+    user_id: string;
+    student_display_name: string;
+    attempted_at: string;
+    answers_snapshot: Record<string, AnswerValue>;
+    exam_snapshot: AssignmentDocument | null;
+  } | null;
+
+  if (!row) throw new Error("The database did not return a saved attempt.");
+
+  return {
+    id: row.id,
+    assignmentId: row.exam_id,
+    userId: row.user_id,
+    studentDisplayName: row.student_display_name,
+    answers: row.answers_snapshot ?? input.answers,
+    examSnapshot: null,
+    autoScore: input.autoScore,
+    maxAutoScore: input.maxAutoScore,
+    teacherScore: null,
+    maxTeacherScore: input.maxTeacherScore,
+    gradeAdjustment: 0,
+    feedback: null,
+    completedAt: row.attempted_at,
+  };
+}
+
 export async function saveLatestAttempt(input: {
   assignmentId: string;
   userId: string;
