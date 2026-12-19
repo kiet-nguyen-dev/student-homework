@@ -1,0 +1,55 @@
+{
+  "id": "example-assignment",
+  "title": "Ví dụ cấu trúc đề",
+  "description": "Mẫu các loại câu hỏi.",
+  "durationMinutes": 30,
+  "instructions": "Đọc kỹ trước khi làm bài.",
+  "sections": [
+    { "id": "part-a", "title": "Phần A" }
+  ],
+  "questions": [
+    {
+      "id": "q1",
+      "sectionId": "part-a",
+      "type": "single_choice",
+      "points": 1,
+      "prompt": "Chọn một đáp án đúng.",
+      "options": [
+        { "id": "a", "text": "Đáp án A" },
+        { "id": "b", "text": "Đáp án B" }
+      ],
+      "correctOptionId": "b"
+    },
+    {
+      "id": "q2",
+      "sectionId": "part-a",
+      "type": "multiple_choice",
+      "points": 2,
+      "prompt": "Chọn tất cả đáp án đúng.",
+      "options": [
+        { "id": "a", "text": "Một" },
+        { "id": "b", "text": "Hai" },
+        { "id": "c", "text": "Ba" }
+      ],
+      "correctOptionIds": ["a", "c"]
+    },
+    {
+      "id": "q3",
+      "sectionId": "part-a",
+      "type": "short_text",
+      "points": 1,
+      "prompt": "Điền từ khóa.",
+      "acceptableAnswers": ["TCP", "tcp"],
+      "caseSensitive": false
+    },
+    {
+      "id": "q4",
+      "sectionId": "part-a",
+      "type": "essay",
+      "points": 3,
+      "prompt": "Trình bày ngắn gọn.",
+      "modelAnswer": "Gợi ý đáp án mẫu cho học sinh xem sau khi nộp bài.",
+      "gradingNotes": "Gợi ý chấm dành cho giáo viên."
+    }
+  ]
+}

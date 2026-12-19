@@ -1,0 +1,17 @@
+export const vi = {
+  notAttempted: "Chưa làm",
+  bestScore: "Tốt nhất",
+  passed: "Đạt",
+  studyMode: "Học từng câu",
+  timedExam: "Thi có giờ",
+  questions: "câu hỏi",
+  mins: "phút",
+  pass: "Đạt",
+  active: "Đang chọn",
+  guest: "Khách",
+  signIn: "Đăng nhập",
+  signOut: "Đăng xuất",
+  demoDb: "Chế độ demo",
+  examsList: "Danh sách bài thi",
+  teacher: "Giáo viên",
+} as const;
