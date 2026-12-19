@@ -23,6 +23,7 @@ export function AssignmentJsonEditor({
           description: "",
           durationMinutes: 45,
           passingScore: 8,
+          maxScore: 0,
           sections: [{ id: "part-a", title: "Phần A" }],
           questions: [],
         },
@@ -51,13 +52,23 @@ export function AssignmentJsonEditor({
       body: JSON.stringify(doc),
     });
 
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+      id?: string;
+      createdNewVersion?: boolean;
+    } | null;
+
     if (!response.ok) {
-      setError("Không lưu được đề.");
+      setError(payload?.error ?? "Không lưu được đề.");
       setPending(false);
       return;
     }
 
-    router.push("/admin");
+    if (payload?.createdNewVersion && payload.id) {
+      router.push(`/admin/assignments/${payload.id}`);
+    } else {
+      router.push("/admin");
+    }
     router.refresh();
   }
 
@@ -80,6 +91,10 @@ export function AssignmentJsonEditor({
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-zinc-500">
+        Dán JSON đề thi. Nếu đề đã có bài nộp, hệ thống tạo đề mới (không sửa đề
+        cũ). Không tạo file JSON local.
+      </p>
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}

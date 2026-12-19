@@ -1,16 +1,13 @@
 import Link from "next/link";
 import { listAttemptsForTeacher } from "@/lib/attempts/store";
 import { loadAssignmentById } from "@/lib/assignments/loader";
-import { computeTotalScore } from "@/lib/grading";
 
 export default async function TeacherPage() {
   const attempts = await listAttemptsForTeacher();
 
   const rows = await Promise.all(
     attempts.map(async (attempt) => {
-      const assignment =
-        attempt.examSnapshot ??
-        (await loadAssignmentById(attempt.assignmentId));
+      const assignment = await loadAssignmentById(attempt.assignmentId);
       return { attempt, assignment };
     }),
   );
@@ -21,7 +18,7 @@ export default async function TeacherPage() {
         Bài nộp của học sinh
       </h1>
       <p className="mt-1 text-sm text-zinc-500">
-        Chấm tự luận và câu ngắn. Mỗi học sinh giữ một lần nộp mới nhất cho mỗi đề.
+        Chấm tự luận / câu ngắn, rồi ghi điểm cuối (không vượt quá điểm tối đa của đề).
       </p>
 
       <div className="mt-6 overflow-x-auto rounded-xl border border-zinc-200 bg-white">
@@ -31,7 +28,7 @@ export default async function TeacherPage() {
               <th className="px-4 py-3">Học sinh</th>
               <th className="px-4 py-3">Bài thi</th>
               <th className="px-4 py-3">Tự động</th>
-              <th className="px-4 py-3">Tổng</th>
+              <th className="px-4 py-3">Điểm cuối</th>
               <th className="px-4 py-3">Nộp lúc</th>
               <th className="px-4 py-3"></th>
             </tr>
@@ -43,10 +40,10 @@ export default async function TeacherPage() {
                 <td className="px-4 py-3">
                   {assignment?.title ?? attempt.assignmentId}
                 </td>
+                <td className="px-4 py-3">{attempt.autoScore}</td>
                 <td className="px-4 py-3">
-                  {attempt.autoScore}/{attempt.maxAutoScore}
+                  {attempt.finalGrade}/{attempt.maxScore}
                 </td>
-                <td className="px-4 py-3">{computeTotalScore(attempt)}</td>
                 <td className="px-4 py-3 text-xs text-zinc-500">
                   {new Date(attempt.completedAt).toLocaleString("vi-VN")}
                 </td>

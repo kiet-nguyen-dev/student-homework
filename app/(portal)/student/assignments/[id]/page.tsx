@@ -23,11 +23,7 @@ export default async function StudentAssignmentPage({
   if (!session || session.role !== "student") notFound();
 
   const previous = await getAttemptForStudent(id, session.id);
-  const stored = await loadAssignmentById(id);
-  const source =
-    query.mode === "view" && previous?.examSnapshot
-      ? previous.examSnapshot
-      : stored;
+  const source = await loadAssignmentById(id);
   if (!source) notFound();
 
   // Strip answer keys before the assignment is passed to the client.

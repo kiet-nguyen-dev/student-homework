@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
-import type { QuestionGrade } from "@/lib/assignment-types";
-import {
-  getAttemptById,
-  getQuestionGrades,
-  saveQuestionGrades,
-} from "@/lib/attempts/store";
+import { getAttemptById, saveAttemptGrade } from "@/lib/attempts/store";
+import { loadAssignmentById } from "@/lib/assignments/loader";
 import { canGradeAttempts } from "@/lib/auth/permissions";
 import { getSession } from "@/lib/auth/session";
-import { computeTeacherMaxScore, isTeacherGradedQuestion } from "@/lib/grading";
+import { capFinalGrade } from "@/lib/grading";
 
 export async function GET(request: Request) {
   const session = await getSession();
@@ -21,8 +17,17 @@ export async function GET(request: Request) {
   }
 
   try {
-    const grades = await getQuestionGrades(attemptId);
-    return NextResponse.json({ grades });
+    const attempt = await getAttemptById(attemptId);
+    if (!attempt) {
+      return NextResponse.json({ error: "Attempt not found" }, { status: 404 });
+    }
+    return NextResponse.json({
+      autoScore: attempt.autoScore,
+      teacherScore: attempt.teacherScore,
+      finalGrade: attempt.finalGrade,
+      maxScore: attempt.maxScore,
+      feedback: attempt.feedback,
+    });
   } catch {
     return NextResponse.json(
       { error: "Could not load grades. Please retry." },
@@ -33,8 +38,8 @@ export async function GET(request: Request) {
 
 type GradeBody = {
   attemptId?: unknown;
-  grades?: unknown;
-  gradeAdjustment?: unknown;
+  teacherScore?: unknown;
+  finalGrade?: unknown;
   feedback?: unknown;
 };
 
@@ -55,7 +60,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
 
-  if (typeof body.attemptId !== "string" || !Array.isArray(body.grades)) {
+  if (typeof body.attemptId !== "string") {
     return NextResponse.json({ error: "Invalid grading request." }, { status: 400 });
   }
 
@@ -65,102 +70,36 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Attempt not found" }, { status: 404 });
     }
 
-    const exam = attempt.examSnapshot;
+    const exam = await loadAssignmentById(attempt.assignmentId);
     if (!exam) {
-      return NextResponse.json(
-        { error: "The stored exam snapshot is unavailable; grading was not saved." },
-        { status: 409 },
-      );
+      return NextResponse.json({ error: "Exam not found." }, { status: 404 });
     }
 
-    const manualQuestions = exam.questions.filter(isTeacherGradedQuestion);
-    const manualById = new Map(manualQuestions.map((question) => [question.id, question]));
-    if (body.grades.length !== manualQuestions.length) {
-      return NextResponse.json(
-        { error: "Submit one grade for every teacher-graded question." },
-        { status: 400 },
-      );
-    }
-
-    const seen = new Set<string>();
-    const normalizedGrades: QuestionGrade[] = [];
-
-    for (const raw of body.grades) {
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-        return NextResponse.json({ error: "Invalid question grade." }, { status: 400 });
-      }
-      const grade = raw as Record<string, unknown>;
-      if (typeof grade.questionId !== "string" || seen.has(grade.questionId)) {
-        return NextResponse.json(
-          { error: "Question grade IDs must be valid and unique." },
-          { status: 400 },
-        );
-      }
-
-      const question = manualById.get(grade.questionId);
-      if (!question) {
-        return NextResponse.json(
-          { error: "A submitted grade does not belong to this exam." },
-          { status: 400 },
-        );
-      }
-      seen.add(question.id);
-
-      const score = grade.teacherScore;
-      if (
-        score !== null &&
-        (!isFiniteNumber(score) ||
-          score < 0 ||
-          score > question.points ||
-          Math.round(score * 100) !== score * 100)
-      ) {
-        return NextResponse.json(
-          { error: `Score for question ${question.id} must be between 0 and ${question.points} (maximum 2 decimals).` },
-          { status: 400 },
-        );
-      }
-
-      const questionFeedback = grade.teacherFeedback;
-      if (
-        questionFeedback !== null &&
-        (typeof questionFeedback !== "string" || questionFeedback.length > 4000)
-      ) {
-        return NextResponse.json(
-          { error: `Feedback for question ${question.id} is invalid or too long.` },
-          { status: 400 },
-        );
-      }
-
-      normalizedGrades.push({
-        questionId: question.id,
-        questionType: question.type,
-        teacherScore: score as number | null,
-        teacherFeedback: questionFeedback as string | null,
-        // Always derive the maximum from the server-stored exam definition.
-        maxPoints: question.points,
-      });
-    }
-
-    const maxTeacherScore = computeTeacherMaxScore(exam);
-    const teacherScore = normalizedGrades.some((grade) => grade.teacherScore !== null)
-      ? normalizedGrades.reduce((sum, grade) => sum + (grade.teacherScore ?? 0), 0)
-      : null;
-
-    if (teacherScore !== null && teacherScore > maxTeacherScore) {
-      return NextResponse.json(
-        { error: "Teacher score exceeds the maximum score for this exam." },
-        { status: 400 },
-      );
-    }
-
-    const adjustment = body.gradeAdjustment ?? 0;
+    const teacherScore = body.teacherScore ?? null;
     if (
-      !isFiniteNumber(adjustment) ||
-      Math.abs(adjustment) > maxTeacherScore ||
-      Math.round(adjustment * 100) !== adjustment * 100
+      teacherScore !== null &&
+      (!isFiniteNumber(teacherScore) ||
+        teacherScore < 0 ||
+        teacherScore > exam.maxScore ||
+        Math.round(teacherScore * 100) !== teacherScore * 100)
     ) {
       return NextResponse.json(
-        { error: `Grade adjustment must be between ${-maxTeacherScore} and ${maxTeacherScore}, with at most 2 decimals.` },
+        { error: `Teacher score must be between 0 and ${exam.maxScore} (maximum 2 decimals).` },
+        { status: 400 },
+      );
+    }
+
+    if (!isFiniteNumber(body.finalGrade) || Math.round(body.finalGrade * 100) !== body.finalGrade * 100) {
+      return NextResponse.json(
+        { error: "Final grade must be a number with at most 2 decimals." },
+        { status: 400 },
+      );
+    }
+
+    const finalGrade = capFinalGrade(body.finalGrade, exam.maxScore);
+    if (body.finalGrade > exam.maxScore) {
+      return NextResponse.json(
+        { error: `Final grade cannot exceed the exam max score (${exam.maxScore}).` },
         { status: 400 },
       );
     }
@@ -173,11 +112,12 @@ export async function POST(request: Request) {
       );
     }
 
-    await saveQuestionGrades(body.attemptId, normalizedGrades, {
-      gradeAdjustment: adjustment,
+    await saveAttemptGrade({
+      attemptId: body.attemptId,
+      teacherScore: teacherScore as number | null,
+      finalGrade,
       feedback: typeof feedback === "string" && feedback.trim() ? feedback.trim() : null,
       gradedBy: session.id,
-      maxTeacherScore,
     });
 
     return NextResponse.json({ ok: true });

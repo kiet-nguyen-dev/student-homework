@@ -3,7 +3,6 @@ import { Clock3, FileText, Target } from "lucide-react";
 import type { AssignmentAttemptRecord } from "@/lib/assignment-types";
 import type { StudentAssignmentDocument } from "@/lib/assignments/student-view";
 import { displayAssignmentTitle } from "@/lib/display-titles";
-import { computeTotalScore } from "@/lib/grading";
 
 type StudentDashboardProps = {
   assignments: StudentAssignmentDocument[];
@@ -13,6 +12,16 @@ type StudentDashboardProps = {
 
 function maxPoints(assignment: StudentAssignmentDocument) {
   return assignment.questions.reduce((sum, q) => sum + q.points, 0);
+}
+
+const DROPPED_HERO_SENTENCE =
+  "Focuses on developing students' practical IT skills and their ability to use technology to solve real-world problems.";
+
+function heroDescription(text: string) {
+  return text
+    .replace(DROPPED_HERO_SENTENCE, "")
+    .replace(/^\s*\.\s*/, "")
+    .trim();
 }
 
 export function StudentDashboard({
@@ -32,14 +41,12 @@ export function StudentDashboard({
   }
 
   const displayTitle = displayAssignmentTitle(active.id, active.title);
+  const description = heroDescription(active.description);
   const attempt = attempts[active.id] ?? null;
   const total = maxPoints(active);
-  const maxTotal = attempt
-    ? attempt.maxAutoScore + attempt.maxTeacherScore
-    : 0;
   const autoPercent =
-    attempt && maxTotal > 0
-      ? Math.round((computeTotalScore(attempt) / maxTotal) * 100)
+    attempt && attempt.maxScore > 0
+      ? Math.round((attempt.finalGrade / attempt.maxScore) * 100)
       : 0;
 
   return (
@@ -74,9 +81,7 @@ export function StudentDashboard({
 
       <div className="hero-section">
         <h1 className="hero-title">{displayTitle}</h1>
-        {active.description ? (
-          <p className="hero-desc">{active.description}</p>
-        ) : null}
+        {description ? <p className="hero-desc">{description}</p> : null}
         <div className="stats-overview stats-overview-3">
           <div className="stat-card">
             <span className="stat-num">{active.questions.length}</span>
@@ -104,7 +109,7 @@ export function StudentDashboard({
         <article className="exam-card">
           <div>
             <div className="exam-card-top">
-              <span className="exam-number-tag">Exam 1</span>
+              <span className="exam-number-tag">Exam</span>
               {attempt ? (
                 <span className="exam-score-pill passed">
                   Best: {autoPercent}%
@@ -113,7 +118,7 @@ export function StudentDashboard({
                 <span className="exam-score-pill">Not attempted</span>
               )}
             </div>
-            <h3 className="exam-card-title">{displayTitle}</h3>
+            <h3 className="exam-card-title">{active.title}</h3>
             <div className="exam-card-meta">
               <span className="meta-item">
                 <FileText size={13} />
