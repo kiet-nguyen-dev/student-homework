@@ -1,7 +1,10 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { loadAllAssignments } from "@/lib/assignments/loader";
 
 export default async function AdminPage() {
+  // Assignment data is request-time data; do not query Supabase at build time.
+  await connection();
   const assignments = await loadAllAssignments();
 
   return (
