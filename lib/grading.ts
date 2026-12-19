@@ -45,7 +45,9 @@ export function isAutoGradedQuestion(question: AssignmentQuestion) {
   return question.type === "single_choice" || question.type === "multiple_choice";
 }
 
-export function isTeacherGradedQuestion(question: AssignmentQuestion) {
+export function isTeacherGradedQuestion(
+  question: AssignmentQuestion,
+): question is Extract<AssignmentQuestion, { type: "short_text" | "essay" }> {
   return question.type === "short_text" || question.type === "essay";
 }
 

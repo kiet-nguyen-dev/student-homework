@@ -1,8 +1,7 @@
 import type {
   AssignmentDocument,
   AssignmentQuestion,
-  AssignmentSection,
-  MultipleChoiceQuestion,
+   MultipleChoiceQuestion,
   SingleChoiceQuestion,
   ShortTextQuestion,
   EssayQuestion,
@@ -25,28 +24,25 @@ export type StudentAssignmentDocument = Omit<
 export function toStudentQuestion(
   question: AssignmentQuestion,
 ): StudentAssignmentQuestion {
+  const visible = { ...question } as Record<string, unknown>;
+
   switch (question.type) {
-    case "single_choice": {
-      const { correctOptionId: _correctOptionId, ...visible } = question;
-      return visible;
-    }
-    case "multiple_choice": {
-      const { correctOptionIds: _correctOptionIds, ...visible } = question;
-      return visible;
-    }
-    case "short_text": {
-      const { acceptableAnswers: _acceptableAnswers, ...visible } = question;
-      return visible;
-    }
-    case "essay": {
-      const {
-        modelAnswer: _modelAnswer,
-        gradingNotes: _gradingNotes,
-        ...visible
-      } = question;
-      return visible;
-    }
+    case "single_choice":
+      delete visible.correctOptionId;
+      break;
+    case "multiple_choice":
+      delete visible.correctOptionIds;
+      break;
+    case "short_text":
+      delete visible.acceptableAnswers;
+      break;
+    case "essay":
+      delete visible.modelAnswer;
+      delete visible.gradingNotes;
+      break;
   }
+
+  return visible as StudentAssignmentQuestion;
 }
 
 export function toStudentAssignment(
@@ -54,7 +50,7 @@ export function toStudentAssignment(
 ): StudentAssignmentDocument {
   return {
     ...assignment,
-    sections: assignment.sections.map((section: AssignmentSection) => ({ ...section })),
+    sections: assignment.sections,
     questions: assignment.questions.map(toStudentQuestion),
   };
 }
