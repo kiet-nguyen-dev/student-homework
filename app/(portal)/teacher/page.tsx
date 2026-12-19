@@ -1,8 +1,11 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { listAttemptsForTeacher } from "@/lib/attempts/store";
 import { loadAssignmentById } from "@/lib/assignments/loader";
 
 export default async function TeacherPage() {
+  await connection();
+
   const attempts = await listAttemptsForTeacher();
 
   const rows = await Promise.all(
