@@ -81,7 +81,7 @@ async function seedExamsFromFiles() {
   if (docs.length === 0) return;
 
   await supabase.from("exams").upsert(
-    docs.map((doc) => examRowFromDocument(doc, "user-admin")),
+    docs.map((doc) => examRowFromDocument(doc)),
     { onConflict: "id" },
   );
 }
