@@ -110,10 +110,7 @@ revoke all on public.attempts from anon, authenticated;
 revoke all on public.attempt_grades from anon, authenticated;
 revoke all on public.attempt_question_grades from anon, authenticated;
 
-insert into public.app_users (id, username, display_name, password_hash, role) values
-  ('user-admin', 'admin', 'Admin', '$2b$10$9I/1ifyHfKkVHjpxguGd.OhSkTmCiTg4K5nan/RqC.QlHSEQ9w8p2', 'admin'),
-  ('user-teacher', 'Kiet Nguyen', 'Kiet Nguyen', '$2b$10$9I/1ifyHfKkVHjpxguGd.OhSkTmCiTg4K5nan/RqC.QlHSEQ9w8p2', 'teacher'),
-  ('user-student', 'Ngọc Trúc', 'Ngoc Truc', '$2b$10$t9vOp189mYK58U7agrXEdOTS/jAic1gM0AgSJS4kU.RcynmmGCT5a', 'student')
-on conflict (id) do nothing;
+-- No shared prototype accounts are seeded. Provision app_users with unique
+-- credentials in the target environment before enabling sign-in.
 
 -- Seed exam rows from the app on first load (assignments/*.json → exams.exam_json).

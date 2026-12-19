@@ -5,8 +5,14 @@ import type { SessionUser } from "@/lib/assignment-types";
 const COOKIE_NAME = "app_session";
 
 function getSecret() {
-  const secret =
-    process.env.AUTH_SECRET ?? "dev-only-change-in-production-secret";
+  const secret = process.env.AUTH_SECRET?.trim();
+
+  if (!secret || secret.length < 32) {
+    throw new Error(
+      "AUTH_SECRET must be configured with at least 32 characters before creating or verifying sessions.",
+    );
+  }
+
   return new TextEncoder().encode(secret);
 }
 
