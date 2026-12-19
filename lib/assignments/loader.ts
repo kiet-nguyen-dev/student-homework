@@ -9,6 +9,16 @@ export function getAssignmentsDirectory() {
   return ASSIGNMENTS_DIR;
 }
 
+function useDatabaseOrDevelopmentFiles(): boolean {
+  if (canUseDatabase()) return true;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Supabase must be configured in production. Local JSON assignment storage is disabled.",
+    );
+  }
+  return false;
+}
+
 function jsonFileName(id: string) {
   return `${id}.json`;
 }
@@ -36,8 +46,16 @@ async function loadAssignmentFromFile(
     const doc = asDocument(JSON.parse(raw));
     if (doc && doc.id !== id) doc.id = id;
     return doc;
-  } catch {
-    return null;
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -75,21 +93,28 @@ async function seedExamsFromFiles() {
   const { count, error } = await supabase
     .from("exams")
     .select("id", { count: "exact", head: true });
-  if (error || (count ?? 0) > 0) return;
+
+  if (error) {
+    throw new Error(`Could not check exam records before seeding: ${error.message}`);
+  }
+  if ((count ?? 0) > 0) return;
 
   const docs = await loadAllFromFiles();
   if (docs.length === 0) return;
 
-  await supabase.from("exams").upsert(
-    docs.map((doc) => examRowFromDocument(doc)),
-    { onConflict: "id" },
-  );
+  const { error: seedError } = await supabase
+    .from("exams")
+    .upsert(docs.map((doc) => examRowFromDocument(doc)), { onConflict: "id" });
+
+  if (seedError) {
+    throw new Error(`Could not seed exams from local files: ${seedError.message}`);
+  }
 }
 
 export async function loadAssignmentById(
   id: string,
 ): Promise<AssignmentDocument | null> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     await seedExamsFromFiles();
     const supabase = createDataClient();
     const { data, error } = await supabase
@@ -97,28 +122,27 @@ export async function loadAssignmentById(
       .select("exam_json")
       .eq("id", id)
       .maybeSingle();
-    if (!error && data?.exam_json) {
-      const doc = asDocument(data.exam_json);
-      if (doc) return doc;
-    }
+
+    if (error) throw new Error(`Could not load assignment: ${error.message}`);
+    return data?.exam_json ? asDocument(data.exam_json) : null;
   }
 
   return loadAssignmentFromFile(id);
 }
 
 export async function loadAllAssignments(): Promise<AssignmentDocument[]> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     await seedExamsFromFiles();
     const supabase = createDataClient();
     const { data, error } = await supabase
       .from("exams")
       .select("exam_json")
       .order("title");
-    if (!error && data?.length) {
-      return data
-        .map((row) => asDocument(row.exam_json))
-        .filter((doc): doc is AssignmentDocument => Boolean(doc));
-    }
+
+    if (error) throw new Error(`Could not load assignments: ${error.message}`);
+    return (data ?? [])
+      .map((row) => asDocument(row.exam_json))
+      .filter((doc): doc is AssignmentDocument => Boolean(doc));
   }
 
   return loadAllFromFiles();
@@ -128,42 +152,54 @@ export async function saveAssignment(
   doc: AssignmentDocument,
   createdBy?: string,
 ) {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from("exams")
       .select("id")
       .eq("id", doc.id)
       .maybeSingle();
+
+    if (lookupError) {
+      throw new Error(`Could not check existing assignment: ${lookupError.message}`);
+    }
+
     const row = examRowFromDocument(doc, existing ? undefined : createdBy);
     const { error } = existing
       ? await supabase.from("exams").update(row).eq("id", doc.id)
       : await supabase.from("exams").insert(row);
-    if (error) {
-      throw new Error(error.message);
+
+    if (error) throw new Error(`Could not save assignment: ${error.message}`);
+
+    try {
+      await writeAssignmentFile(doc);
+    } catch {
+      // The database is authoritative; local JSON is only a development backup.
     }
+    return;
   }
 
-  try {
-    await writeAssignmentFile(doc);
-  } catch {
-    // Database is the source of truth; local JSON is a best-effort backup.
-  }
+  await writeAssignmentFile(doc);
 }
 
 export async function deleteAssignmentFile(id: string) {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
     const { error } = await supabase.from("exams").delete().eq("id", id);
-    if (error) {
-      throw new Error(error.message);
-    }
+    if (error) throw new Error(`Could not delete assignment: ${error.message}`);
   }
 
   const filePath = path.join(ASSIGNMENTS_DIR, jsonFileName(id));
   try {
     await fs.unlink(filePath);
-  } catch {
-    // File may already be gone when the exam lived only in the database.
+  } catch (error) {
+    if (
+      !error ||
+      typeof error !== "object" ||
+      !("code" in error) ||
+      error.code !== "ENOENT"
+    ) {
+      throw error;
+    }
   }
 }

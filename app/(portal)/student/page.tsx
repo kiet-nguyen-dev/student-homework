@@ -2,6 +2,7 @@ import { StudentDashboard } from "@/components/student-dashboard";
 import { loadAllAssignments } from "@/lib/assignments/loader";
 import { getAttemptForStudent } from "@/lib/attempts/store";
 import { getSession } from "@/lib/auth/session";
+import { toStudentAssignment, toStudentAttempt } from "@/lib/assignments/student-view";
 
 export const instant = false;
 
@@ -14,7 +15,8 @@ export default async function StudentHomePage({
 }: StudentHomePageProps) {
   const params = await searchParams;
   const session = await getSession();
-  const assignments = await loadAllAssignments();
+  const fullAssignments = await loadAllAssignments();
+  const assignments = fullAssignments.map(toStudentAssignment);
   const activeId = params.course ?? assignments[0]?.id ?? "";
 
   const attempts: Record<
@@ -25,10 +27,8 @@ export default async function StudentHomePage({
   if (session) {
     await Promise.all(
       assignments.map(async (assignment) => {
-        attempts[assignment.id] = await getAttemptForStudent(
-          assignment.id,
-          session.id,
-        );
+        const attempt = await getAttemptForStudent(assignment.id, session.id);
+        attempts[assignment.id] = attempt ? toStudentAttempt(attempt) : null;
       }),
     );
   }

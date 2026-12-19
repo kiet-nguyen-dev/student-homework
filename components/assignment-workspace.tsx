@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CircleCheck, Clock3, UserRound } from "lucide-react";
+import { Clock3 } from "lucide-react";
 import type {
   AnswerValue,
   AssignmentAttemptRecord,
-  AssignmentDocument,
-  AssignmentQuestion,
 } from "@/lib/assignment-types";
+import type {
+  StudentAssignmentDocument,
+  StudentAssignmentQuestion,
+} from "@/lib/assignments/student-view";
 import { displayAssignmentTitle } from "@/lib/display-titles";
 import type { ExamMode } from "@/lib/exam-mode";
 import {
@@ -16,24 +18,29 @@ import {
   readTimedDraft,
   writeTimedDraft,
 } from "@/lib/exam-session-storage";
-import { computeAutoScore, getCorrectAnswerLabel, isAnswerCorrect } from "@/lib/grading";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
 type AssignmentWorkspaceProps = {
-  assignment: AssignmentDocument;
+  assignment: StudentAssignmentDocument;
   previousAttempt: AssignmentAttemptRecord | null;
   mode: ExamMode;
 };
 
 type ReviewSnapshot = {
-  answers: Record<string, AnswerValue>;
   autoScore: number;
   maxAutoScore: number;
   completedAt: string;
   saved: boolean;
 };
 
-const TYPE_LABEL: Record<AssignmentQuestion["type"], string> = {
+type ServerExamSession = {
+  id: string;
+  startedAt: string;
+  deadlineAt: string;
+  submittedAt: string | null;
+};
+
+const TYPE_LABEL: Record<StudentAssignmentQuestion["type"], string> = {
   single_choice: "Single choice",
   multiple_choice: "Multiple choice",
   short_text: "Short answer",
@@ -74,7 +81,6 @@ export function AssignmentWorkspace({
   const [review, setReview] = useState<ReviewSnapshot | null>(
     mode === "view" && previousAttempt
       ? {
-          answers: previousAttempt.answers,
           autoScore: previousAttempt.autoScore,
           maxAutoScore: previousAttempt.maxAutoScore,
           completedAt: previousAttempt.completedAt,
@@ -83,6 +89,8 @@ export function AssignmentWorkspace({
       : null,
   );
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [deadlineAt, setDeadlineAt] = useState<number | null>(null);
+  const [examSessionId, setExamSessionId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [hydrated, setHydrated] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -90,56 +98,112 @@ export function AssignmentWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [resetNonce, setResetNonce] = useState(0);
 
-  const questionsBySection = useMemo(() => {
-    return assignment.sections.map((section) => ({
-      section,
-      questions: assignment.questions.filter((q) => q.sectionId === section.id),
-    }));
-  }, [assignment]);
+  const questionsBySection = useMemo(
+    () =>
+      assignment.sections.map((section) => ({
+        section,
+        questions: assignment.questions.filter((q) => q.sectionId === section.id),
+      })),
+    [assignment],
+  );
 
   useEffect(() => {
+    let active = true;
+
     if (mode === "view") {
-      if (previousAttempt) {
-        setAnswers(previousAttempt.answers);
-        setSubmitted(true);
-        setReview({
-          answers: previousAttempt.answers,
-          autoScore: previousAttempt.autoScore,
-          maxAutoScore: previousAttempt.maxAutoScore,
-          completedAt: previousAttempt.completedAt,
-          saved: true,
-        });
-      } else {
-        setAnswers({});
-        setSubmitted(false);
-        setReview(null);
-      }
+      setAnswers(previousAttempt?.answers ?? {});
+      setSubmitted(Boolean(previousAttempt));
+      setReview(
+        previousAttempt
+          ? {
+              autoScore: previousAttempt.autoScore,
+              maxAutoScore: previousAttempt.maxAutoScore,
+              completedAt: previousAttempt.completedAt,
+              saved: true,
+            }
+          : null,
+      );
+      setExamSessionId(null);
+      setDeadlineAt(null);
       setStartedAt(null);
       setHydrated(true);
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     if (mode === "rewind") {
       setAnswers({});
       setSubmitted(false);
       setReview(null);
+      setExamSessionId(null);
+      setDeadlineAt(null);
       setStartedAt(null);
       setHydrated(true);
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     const draft = readTimedDraft(assignment.id);
     setAnswers(draft?.answers ?? {});
     setSubmitted(false);
     setReview(null);
-    setStartedAt(draft?.startedAt ?? Date.now());
-    setHydrated(true);
+    setError(null);
+    setHydrated(false);
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/attempts/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assignmentId: assignment.id }),
+        });
+        const payload = (await response.json()) as {
+          error?: string;
+          session?: ServerExamSession;
+        };
+        if (!response.ok || !payload.session) {
+          throw new Error(payload.error ?? "Could not start the timed exam.");
+        }
+        if (!active) return;
+        const session = payload.session;
+        setExamSessionId(session.id);
+        setStartedAt(Date.parse(session.startedAt));
+        setDeadlineAt(Date.parse(session.deadlineAt));
+        setNow(Date.now());
+      } catch (cause) {
+        if (active) {
+          setExamSessionId(null);
+          setDeadlineAt(null);
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not start the timed exam.",
+          );
+        }
+      } finally {
+        if (active) setHydrated(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, [assignment.id, mode, previousAttempt, resetNonce]);
 
   useEffect(() => {
-    if (mode !== "timed" || submitted || !hydrated || startedAt === null) return;
+    if (
+      mode !== "timed" ||
+      submitted ||
+      !hydrated ||
+      startedAt === null ||
+      examSessionId === null
+    ) {
+      return;
+    }
     writeTimedDraft(assignment.id, { startedAt, answers });
-  }, [answers, assignment.id, hydrated, mode, startedAt, submitted]);
+  }, [answers, assignment.id, examSessionId, hydrated, mode, startedAt, submitted]);
 
   useEffect(() => {
     if (mode !== "timed" || submitted) return;
@@ -148,17 +212,11 @@ export function AssignmentWorkspace({
   }, [mode, submitted]);
 
   const secondsLeft =
-    mode === "timed" && startedAt
-      ? Math.max(
-          0,
-          Math.ceil(
-            (startedAt + assignment.durationMinutes * 60 * 1000 - now) / 1000,
-          ),
-        )
+    mode === "timed" && deadlineAt !== null
+      ? Math.max(0, Math.ceil((deadlineAt - now) / 1000))
       : assignment.durationMinutes * 60;
   const tone = timerTone(secondsLeft);
-  const timeUp = mode === "timed" && secondsLeft <= 0 && hydrated;
-
+  const timeUp = mode === "timed" && deadlineAt !== null && secondsLeft <= 0;
   const answeredCount = assignment.questions.filter((q) => answers[q.id]).length;
 
   function setSingleChoice(questionId: string, optionId: string) {
@@ -198,51 +256,65 @@ export function AssignmentWorkspace({
     setPending(true);
     setError(null);
 
-    if (mode === "rewind") {
-      const scored = computeAutoScore(assignment, answers);
+    try {
+      if (mode === "timed" && (!examSessionId || timeUp)) {
+        throw new Error(
+          timeUp
+            ? "The exam deadline has passed. The server will not accept a late submission."
+            : "The server-issued exam session is not ready.",
+        );
+      }
+
+      const response = await fetch("/api/attempts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assignmentId: assignment.id,
+          answers,
+          mode: mode === "timed" ? "timed" : "practice",
+          ...(mode === "timed" ? { sessionId: examSessionId } : {}),
+        }),
+      });
+      const payload = (await response.json()) as {
+        error?: string;
+        autoScore?: number;
+        maxAutoScore?: number;
+        attempt?: AssignmentAttemptRecord;
+      };
+
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Could not submit the exam.");
+      }
+
+      if (
+        typeof payload.autoScore !== "number" ||
+        typeof payload.maxAutoScore !== "number"
+      ) {
+        throw new Error("The server did not return a valid score.");
+      }
+
+      if (mode === "timed") {
+        if (!payload.attempt) {
+          throw new Error("The server did not return the saved attempt.");
+        }
+        clearTimedDraft(assignment.id);
+      }
+
       setReview({
-        answers,
-        autoScore: scored.autoScore,
-        maxAutoScore: scored.maxAutoScore,
-        completedAt: new Date().toISOString(),
-        saved: false,
+        autoScore: payload.autoScore,
+        maxAutoScore: payload.maxAutoScore,
+        completedAt: payload.attempt?.completedAt ?? new Date().toISOString(),
+        saved: mode === "timed",
       });
       setSubmitted(true);
       setConfirmOpen(false);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not submit the exam.",
+      );
+    } finally {
       setPending(false);
-      return;
     }
-
-    const response = await fetch("/api/attempts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        assignmentId: assignment.id,
-        answers,
-        mode: "timed",
-      }),
-    });
-    const payload = (await response.json()) as {
-      error?: string;
-      attempt?: AssignmentAttemptRecord;
-    };
-    if (!response.ok || !payload.attempt) {
-      setError(payload.error ?? "Could not submit the exam.");
-      setPending(false);
-      return;
-    }
-
-    clearTimedDraft(assignment.id);
-    setReview({
-      answers: payload.attempt.answers,
-      autoScore: payload.attempt.autoScore,
-      maxAutoScore: payload.attempt.maxAutoScore,
-      completedAt: payload.attempt.completedAt,
-      saved: true,
-    });
-    setSubmitted(true);
-    setConfirmOpen(false);
-    setPending(false);
   }
 
   function restart() {
@@ -253,6 +325,8 @@ export function AssignmentWorkspace({
     setError(null);
     setConfirmOpen(false);
     setStartedAt(null);
+    setDeadlineAt(null);
+    setExamSessionId(null);
     setHydrated(false);
     setResetNonce((value) => value + 1);
   }
@@ -283,7 +357,11 @@ export function AssignmentWorkspace({
   }
 
   const modeLabel =
-    mode === "timed" ? "Timed exam" : mode === "rewind" ? "Rewind mode" : "View result";
+    mode === "timed"
+      ? "Timed exam"
+      : mode === "rewind"
+        ? "Rewind mode"
+        : "View result";
 
   return (
     <div className="exam-shell">
@@ -314,7 +392,7 @@ export function AssignmentWorkspace({
         {review ? (
           <div className="exam-score-box">
             <span className="exam-timer-label">
-              {review.saved ? "Saved result" : "Session review"}
+              {review.saved ? "Saved result" : "Practice score"}
             </span>
             <strong>
               {formatScore(review.autoScore)}/{formatScore(review.maxAutoScore)}
@@ -330,7 +408,7 @@ export function AssignmentWorkspace({
 
       {timeUp && !submitted ? (
         <p className="exam-timeup-note">
-          Time is up. You can still review your answers and submit.
+          The server deadline has passed. Late submissions are rejected.
         </p>
       ) : null}
 
@@ -344,15 +422,13 @@ export function AssignmentWorkspace({
               <h2>{section.title}</h2>
               {section.description ? <p>{section.description}</p> : null}
             </div>
-
             {questions.map((question, index) => (
               <QuestionCard
                 key={question.id}
                 question={question}
                 index={startIndex + index + 1}
                 answer={answers[question.id]}
-                submitted={submitted}
-                disabled={submitted || mode === "view"}
+                disabled={submitted || mode === "view" || timeUp}
                 onSingleChoice={setSingleChoice}
                 onMultipleChoice={toggleMultipleChoice}
                 onTextAnswer={setTextAnswer}
@@ -372,10 +448,14 @@ export function AssignmentWorkspace({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={pending}
+            disabled={
+              pending ||
+              !hydrated ||
+              (mode === "timed" && (!examSessionId || timeUp))
+            }
             onClick={() => setConfirmOpen(true)}
           >
-            {mode === "timed" ? "Submit exam" : "Check answers"}
+            {mode === "timed" ? "Submit exam" : "Check practice score"}
           </button>
         </div>
       ) : null}
@@ -385,7 +465,7 @@ export function AssignmentWorkspace({
           <p>
             {review.saved
               ? `Saved on ${new Date(review.completedAt).toLocaleString()}. Auto-scored ${formatScore(review.autoScore)}/${formatScore(review.maxAutoScore)}. Short answers and essays are graded by the teacher.`
-              : `Practice review only — this attempt is not saved. Auto-scored ${formatScore(review.autoScore)}/${formatScore(review.maxAutoScore)}.`}
+              : `Practice score: ${formatScore(review.autoScore)}/${formatScore(review.maxAutoScore)}. Correct answers and grading keys are not sent to student devices.`}
           </p>
           <div className="exam-afterword-actions">
             {mode !== "view" ? (
@@ -410,13 +490,13 @@ export function AssignmentWorkspace({
 
       <ConfirmDialog
         open={confirmOpen}
-        title={mode === "timed" ? "Submit this exam?" : "Check your answers?"}
+        title={mode === "timed" ? "Submit this exam?" : "Check practice score?"}
         message={
           mode === "timed"
             ? `You answered ${answeredCount} of ${assignment.questions.length} questions. Your latest timed result will be saved.`
-            : `You answered ${answeredCount} of ${assignment.questions.length} questions. Rewind answers are not saved.`
+            : `You answered ${answeredCount} of ${assignment.questions.length} questions. The server will return an aggregate score only; answer keys are not disclosed.`
         }
-        confirmLabel={mode === "timed" ? "Submit and save" : "Show answers"}
+        confirmLabel={mode === "timed" ? "Submit and save" : "Check score"}
         pending={pending}
         onCancel={() => {
           if (!pending) setConfirmOpen(false);
@@ -431,16 +511,14 @@ function QuestionCard({
   question,
   index,
   answer,
-  submitted,
   disabled,
   onSingleChoice,
   onMultipleChoice,
   onTextAnswer,
 }: {
-  question: AssignmentQuestion;
+  question: StudentAssignmentQuestion;
   index: number;
   answer?: AnswerValue;
-  submitted: boolean;
   disabled: boolean;
   onSingleChoice: (questionId: string, optionId: string) => void;
   onMultipleChoice: (questionId: string, optionId: string) => void;
@@ -450,70 +528,27 @@ function QuestionCard({
     text: string,
   ) => void;
 }) {
-  const correct = submitted && question.type !== "essay" ? isAnswerCorrect(question, answer) : null;
-
   return (
     <article className="exam-question">
       <p className="exam-question-kicker">
         Question {index} · {formatScore(question.points)} pts · {TYPE_LABEL[question.type]}
       </p>
       <p className="exam-question-prompt">{question.prompt}</p>
-
       <QuestionInputs
         question={question}
         answer={answer}
-        submitted={submitted}
         disabled={disabled}
         onSingleChoice={onSingleChoice}
         onMultipleChoice={onMultipleChoice}
         onTextAnswer={onTextAnswer}
       />
-
-      {submitted ? (
-        <div className={`exam-review ${correct === true ? "ok" : correct === false ? "miss" : ""}`}>
-          {question.type !== "essay" ? (
-            <p>
-              <strong>Result: </strong>
-              {correct ? "Correct" : "Not correct"}
-            </p>
-          ) : (
-            <p>
-              <strong>Essay — </strong>
-              teacher graded
-            </p>
-          )}
-          <p className="exam-review-line">
-            <CircleCheck
-              size={18}
-              className="exam-review-icon correct"
-              aria-hidden
-            />
-            <span>
-              <strong>Correct answer: </strong>
-              {getCorrectAnswerLabel(question)}
-            </span>
-          </p>
-          <p className="exam-review-line">
-            <UserRound size={18} className="exam-review-icon yours" aria-hidden />
-            <span>
-              <strong>Your answer: </strong>
-              {answer ? (
-                <UserAnswerText question={question} answer={answer} />
-              ) : (
-                "Not answered"
-              )}
-            </span>
-          </p>
-        </div>
-      ) : null}
     </article>
   );
 }
 
 function QuestionInputs(props: {
-  question: AssignmentQuestion;
+  question: StudentAssignmentQuestion;
   answer?: AnswerValue;
-  submitted: boolean;
   disabled: boolean;
   onSingleChoice: (questionId: string, optionId: string) => void;
   onMultipleChoice: (questionId: string, optionId: string) => void;
@@ -526,7 +561,6 @@ function QuestionInputs(props: {
   const {
     question,
     answer,
-    submitted,
     disabled,
     onSingleChoice,
     onMultipleChoice,
@@ -539,11 +573,10 @@ function QuestionInputs(props: {
         {question.options.map((option) => {
           const selected =
             answer?.type === "single_choice" && answer.optionId === option.id;
-          const isCorrect = option.id === question.correctOptionId;
           return (
             <label
               key={option.id}
-              className={optionClass(selected, isCorrect, submitted)}
+              className={`exam-option${selected ? " selected" : ""}`}
             >
               <input
                 type="radio"
@@ -552,9 +585,7 @@ function QuestionInputs(props: {
                 checked={selected}
                 onChange={() => onSingleChoice(question.id, option.id)}
               />
-              <span>
-                {option.id.toUpperCase()}. {option.text}
-              </span>
+              <span>{option.id.toUpperCase()}. {option.text}</span>
             </label>
           );
         })}
@@ -569,11 +600,10 @@ function QuestionInputs(props: {
           const selected =
             answer?.type === "multiple_choice" &&
             answer.optionIds.includes(option.id);
-          const isCorrect = question.correctOptionIds.includes(option.id);
           return (
             <label
               key={option.id}
-              className={optionClass(selected, isCorrect, submitted)}
+              className={`exam-option${selected ? " selected" : ""}`}
             >
               <input
                 type="checkbox"
@@ -581,9 +611,7 @@ function QuestionInputs(props: {
                 checked={Boolean(selected)}
                 onChange={() => onMultipleChoice(question.id, option.id)}
               />
-              <span>
-                {option.id.toUpperCase()}. {option.text}
-              </span>
+              <span>{option.id.toUpperCase()}. {option.text}</span>
             </label>
           );
         })}
@@ -618,39 +646,4 @@ function QuestionInputs(props: {
       placeholder="Write your response"
     />
   );
-}
-
-function optionClass(selected: boolean, isCorrect: boolean, submitted: boolean) {
-  if (!submitted) {
-    return `exam-option${selected ? " selected" : ""}`;
-  }
-  if (isCorrect) return "exam-option correct";
-  if (selected) return "exam-option wrong";
-  return "exam-option";
-}
-
-function UserAnswerText({
-  question,
-  answer,
-}: {
-  question: AssignmentQuestion;
-  answer: AnswerValue;
-}) {
-  if (answer.type === "single_choice" && question.type === "single_choice") {
-    const opt = question.options.find((o) => o.id === answer.optionId);
-    return opt ? `${opt.id.toUpperCase()}. ${opt.text}` : answer.optionId;
-  }
-  if (answer.type === "multiple_choice" && question.type === "multiple_choice") {
-    if (answer.optionIds.length === 0) return "Not answered";
-    return answer.optionIds
-      .map((id) => {
-        const opt = question.options.find((o) => o.id === id);
-        return opt ? `${opt.id.toUpperCase()}. ${opt.text}` : id;
-      })
-      .join("; ");
-  }
-  if (answer.type === "short_text" || answer.type === "essay") {
-    return answer.text.trim() ? answer.text : "Not answered";
-  }
-  return "—";
 }

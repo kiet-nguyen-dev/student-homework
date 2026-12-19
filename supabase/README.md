@@ -61,3 +61,19 @@ individual user accounts before using the app with multiple real students.
 The initial migration no longer creates accounts with known prototype
 passwords. On a fresh database, provision the required `app_users` rows with
 new unique IDs, usernames, display names, and bcrypt hashes before signing in.
+
+
+## Exam integrity migration
+
+Apply the exam-session and atomic-grading migration before deploying the
+server-enforced timed exam flow:
+
+```bash
+npx supabase db push --remote --yes
+```
+
+The migration creates `exam_sessions`, a database-backed start/deadline record
+per student and exam, and a database function that saves question grades and
+aggregate grades atomically. Timed exams return HTTP 503 until this migration
+has been applied. In production, attempt/grade and assignment persistence no
+longer falls back to local JSON files when Supabase is unavailable.
