@@ -46,6 +46,16 @@ type AttemptRow = {
 const ATTEMPT_SELECT =
   "id, exam_id, user_id, student_display_name, attempted_at, answers_snapshot, exam_snapshot, attempt_grades ( auto_score, auto_max, teacher_score, teacher_max, adjustment, feedback )";
 
+function useDatabaseOrDevelopmentFiles(): boolean {
+  if (canUseDatabase()) return true;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Supabase must be configured in production. Local JSON persistence is disabled.",
+    );
+  }
+  return false;
+}
+
 function emptyGrading() {
   return {
     autoScore: 0,
@@ -108,14 +118,114 @@ async function readJsonFile<T>(filePath: string, fallback: T): Promise<T> {
   try {
     const raw = await fs.readFile(filePath, "utf8");
     return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return fallback;
+    }
+    throw error;
   }
 }
 
 async function writeJsonFile<T>(filePath: string, value: T) {
   await ensureDataDir();
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+async function saveAggregateAndQuestionGrades(input: {
+  attemptId: string;
+  autoScore: number;
+  maxAutoScore: number;
+  teacherScore: number | null;
+  maxTeacherScore: number;
+  gradeAdjustment: number;
+  feedback: string | null;
+  gradedBy: string | null;
+  gradedAt: string | null;
+  grades: QuestionGrade[];
+}) {
+  const supabase = createDataClient();
+  const { error } = await supabase.rpc("save_attempt_grading", {
+    p_attempt_id: input.attemptId,
+    p_auto_score: input.autoScore,
+    p_auto_max: input.maxAutoScore,
+    p_teacher_score: input.teacherScore,
+    p_teacher_max: input.maxTeacherScore,
+    p_adjustment: input.gradeAdjustment,
+    p_feedback: input.feedback,
+    p_graded_by: input.gradedBy,
+    p_graded_at: input.gradedAt,
+    p_question_grades: input.grades,
+  });
+
+  if (error) {
+    throw new Error(`Could not save attempt grades: ${error.message}`);
+  }
+}
+
+export async function saveTimedAttempt(input: {
+  sessionId: string;
+  assignmentId: string;
+  userId: string;
+  studentDisplayName: string;
+  answers: Record<string, AnswerValue>;
+  examSnapshot: AssignmentDocument;
+  autoScore: number;
+  maxAutoScore: number;
+  maxTeacherScore: number;
+}): Promise<AssignmentAttemptRecord> {
+  if (!canUseDatabase()) {
+    throw new Error("Timed exam submission requires a configured Supabase database.");
+  }
+
+  const supabase = createDataClient();
+  const { data, error } = await supabase.rpc("submit_exam_attempt", {
+    p_session_id: input.sessionId,
+    p_exam_id: input.assignmentId,
+    p_user_id: input.userId,
+    p_student_display_name: input.studentDisplayName,
+    p_answers: input.answers,
+    p_exam_snapshot: input.examSnapshot,
+    p_auto_score: input.autoScore,
+    p_auto_max: input.maxAutoScore,
+    p_teacher_max: input.maxTeacherScore,
+  });
+
+  if (error) {
+    throw new Error(`Could not submit the timed exam: ${error.message}`);
+  }
+
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    id: string;
+    exam_id: string;
+    user_id: string;
+    student_display_name: string;
+    attempted_at: string;
+    answers_snapshot: Record<string, AnswerValue>;
+    exam_snapshot: AssignmentDocument | null;
+  } | null;
+
+  if (!row) throw new Error("The database did not return a saved attempt.");
+
+  return {
+    id: row.id,
+    assignmentId: row.exam_id,
+    userId: row.user_id,
+    studentDisplayName: row.student_display_name,
+    answers: row.answers_snapshot ?? input.answers,
+    examSnapshot: null,
+    autoScore: input.autoScore,
+    maxAutoScore: input.maxAutoScore,
+    teacherScore: null,
+    maxTeacherScore: input.maxTeacherScore,
+    gradeAdjustment: 0,
+    feedback: null,
+    completedAt: row.attempted_at,
+  };
 }
 
 export async function saveLatestAttempt(input: {
@@ -145,7 +255,7 @@ export async function saveLatestAttempt(input: {
     completedAt: input.completedAt,
   };
 
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
     const { data, error } = await supabase
       .from("attempts")
@@ -163,31 +273,36 @@ export async function saveLatestAttempt(input: {
       .select(ATTEMPT_SELECT)
       .single();
 
-    if (!error && data) {
-      const attempt = mapAttemptRow(data as AttemptRow);
-      await supabase.from("attempt_question_grades").delete().eq("attempt_id", attempt.id);
-      await supabase.from("attempt_grades").upsert({
-        attempt_id: attempt.id,
-        auto_score: input.autoScore,
-        auto_max: input.maxAutoScore,
-        teacher_score: null,
-        teacher_max: input.maxTeacherScore,
-        adjustment: 0,
-        feedback: null,
-        graded_by: null,
-        graded_at: null,
-      });
-      return {
-        ...attempt,
-        autoScore: input.autoScore,
-        maxAutoScore: input.maxAutoScore,
-        teacherScore: null,
-        maxTeacherScore: input.maxTeacherScore,
-        gradeAdjustment: 0,
-        feedback: null,
-        examSnapshot: input.examSnapshot,
-      };
+    if (error || !data) {
+      throw new Error(
+        `Could not save the exam attempt: ${error?.message ?? "No row returned"}`,
+      );
     }
+
+    const attempt = mapAttemptRow(data as AttemptRow);
+    await saveAggregateAndQuestionGrades({
+      attemptId: attempt.id,
+      autoScore: input.autoScore,
+      maxAutoScore: input.maxAutoScore,
+      teacherScore: null,
+      maxTeacherScore: input.maxTeacherScore,
+      gradeAdjustment: 0,
+      feedback: null,
+      gradedBy: null,
+      gradedAt: null,
+      grades: [],
+    });
+
+    return {
+      ...attempt,
+      autoScore: input.autoScore,
+      maxAutoScore: input.maxAutoScore,
+      teacherScore: null,
+      maxTeacherScore: input.maxTeacherScore,
+      gradeAdjustment: 0,
+      feedback: null,
+      examSnapshot: input.examSnapshot,
+    };
   }
 
   const attempts = await readJsonFile<AssignmentAttemptRecord[]>(ATTEMPTS_FILE, []);
@@ -210,15 +325,17 @@ export async function getAttemptForStudent(
   assignmentId: string,
   userId: string,
 ): Promise<AssignmentAttemptRecord | null> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("attempts")
       .select(ATTEMPT_SELECT)
       .eq("exam_id", assignmentId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (data) return mapAttemptRow(data as AttemptRow);
+
+    if (error) throw new Error(`Could not load student attempt: ${error.message}`);
+    return data ? mapAttemptRow(data as AttemptRow) : null;
   }
 
   const attempts = await readJsonFile<AssignmentAttemptRecord[]>(ATTEMPTS_FILE, []);
@@ -229,12 +346,14 @@ export async function getAttemptForStudent(
 }
 
 export async function listAttemptsForTeacher(): Promise<AssignmentAttemptRecord[]> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("attempts")
       .select(ATTEMPT_SELECT)
       .order("attempted_at", { ascending: false });
+
+    if (error) throw new Error(`Could not load attempts for teacher: ${error.message}`);
     return (data ?? []).map((row) => mapAttemptRow(row as AttemptRow));
   }
 
@@ -250,15 +369,16 @@ export async function listAttemptsForTeacher(): Promise<AssignmentAttemptRecord[
 export async function getAttemptById(
   attemptId: string,
 ): Promise<AssignmentAttemptRecord | null> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("attempts")
       .select(ATTEMPT_SELECT)
       .eq("id", attemptId)
       .maybeSingle();
-    if (!data) return null;
-    return mapAttemptRow(data as AttemptRow);
+
+    if (error) throw new Error(`Could not load attempt: ${error.message}`);
+    return data ? mapAttemptRow(data as AttemptRow) : null;
   }
 
   const attempts = await readJsonFile<AssignmentAttemptRecord[]>(ATTEMPTS_FILE, []);
@@ -280,32 +400,32 @@ export async function saveQuestionGrades(
     ? grades.reduce((sum, grade) => sum + (grade.teacherScore ?? 0), 0)
     : null;
 
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    await supabase.from("attempt_question_grades").delete().eq("attempt_id", attemptId);
-    if (grades.length > 0) {
-      await supabase.from("attempt_question_grades").insert(
-        grades.map((grade) => ({
-          attempt_id: attemptId,
-          question_id: grade.questionId,
-          question_type: grade.questionType ?? "essay",
-          teacher_score: grade.teacherScore,
-          teacher_feedback: grade.teacherFeedback,
-          max_points: grade.maxPoints,
-        })),
+    const { data, error } = await supabase
+      .from("attempt_grades")
+      .select("auto_score, auto_max")
+      .eq("attempt_id", attemptId)
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        `Could not load auto-score before saving teacher grades: ${error?.message ?? "No grade row"}`,
       );
     }
-    await supabase
-      .from("attempt_grades")
-      .update({
-        teacher_score: teacherScore,
-        teacher_max: extras.maxTeacherScore,
-        adjustment: extras.gradeAdjustment,
-        feedback: extras.feedback,
-        graded_by: extras.gradedBy,
-        graded_at: new Date().toISOString(),
-      })
-      .eq("attempt_id", attemptId);
+
+    await saveAggregateAndQuestionGrades({
+      attemptId,
+      autoScore: Number(data.auto_score),
+      maxAutoScore: Number(data.auto_max),
+      teacherScore,
+      maxTeacherScore: extras.maxTeacherScore,
+      gradeAdjustment: extras.gradeAdjustment,
+      feedback: extras.feedback,
+      gradedBy: extras.gradedBy,
+      gradedAt: new Date().toISOString(),
+      grades,
+    });
     return;
   }
 
@@ -331,12 +451,14 @@ export async function saveQuestionGrades(
 export async function getQuestionGrades(
   attemptId: string,
 ): Promise<QuestionGrade[]> {
-  if (canUseDatabase()) {
+  if (useDatabaseOrDevelopmentFiles()) {
     const supabase = createDataClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("attempt_question_grades")
       .select("*")
       .eq("attempt_id", attemptId);
+
+    if (error) throw new Error(`Could not load question grades: ${error.message}`);
     return (data ?? []).map((row) => ({
       questionId: row.question_id,
       questionType: row.question_type,

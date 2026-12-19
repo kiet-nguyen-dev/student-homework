@@ -4,6 +4,7 @@ import { getAttemptForStudent } from "@/lib/attempts/store";
 import { loadAssignmentById } from "@/lib/assignments/loader";
 import { getSession } from "@/lib/auth/session";
 import { parseExamMode } from "@/lib/exam-mode";
+import { toStudentAssignment, toStudentAttempt } from "@/lib/assignments/student-view";
 
 export const instant = false;
 
@@ -19,14 +20,19 @@ export default async function StudentAssignmentPage({
   const { id } = await params;
   const query = await searchParams;
   const session = await getSession();
-  const previousAttempt =
-    session ? await getAttemptForStudent(id, session.id) : null;
+  if (!session || session.role !== "student") notFound();
+
+  const previous = await getAttemptForStudent(id, session.id);
   const stored = await loadAssignmentById(id);
-  const assignment =
-    query.mode === "view" && previousAttempt?.examSnapshot
-      ? previousAttempt.examSnapshot
+  const source =
+    query.mode === "view" && previous?.examSnapshot
+      ? previous.examSnapshot
       : stored;
-  if (!assignment) notFound();
+  if (!source) notFound();
+
+  // Strip answer keys before the assignment is passed to the client.
+  const assignment = toStudentAssignment(source);
+  const previousAttempt = previous ? toStudentAttempt(previous) : null;
 
   return (
     <div className="portal-page">

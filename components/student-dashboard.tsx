@@ -1,19 +1,17 @@
 import Link from "next/link";
 import { Clock3, FileText, Target } from "lucide-react";
-import type {
-  AssignmentAttemptRecord,
-  AssignmentDocument,
-} from "@/lib/assignment-types";
+import type { AssignmentAttemptRecord } from "@/lib/assignment-types";
+import type { StudentAssignmentDocument } from "@/lib/assignments/student-view";
 import { displayAssignmentTitle } from "@/lib/display-titles";
 import { computeTotalScore } from "@/lib/grading";
 
 type StudentDashboardProps = {
-  assignments: AssignmentDocument[];
+  assignments: StudentAssignmentDocument[];
   attempts: Record<string, AssignmentAttemptRecord | null>;
   activeId: string;
 };
 
-function maxPoints(assignment: AssignmentDocument) {
+function maxPoints(assignment: StudentAssignmentDocument) {
   return assignment.questions.reduce((sum, q) => sum + q.points, 0);
 }
 

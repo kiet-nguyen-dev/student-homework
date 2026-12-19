@@ -40,7 +40,7 @@ export function TeacherGradeForm({
         questionType: question.type,
         teacherScore: existing?.teacherScore ?? null,
         teacherFeedback: existing?.teacherFeedback ?? null,
-        maxPoints: existing?.maxPoints ?? question.points,
+        maxPoints: question.points,
       };
     }),
   );

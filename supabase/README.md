@@ -61,3 +61,14 @@ individual user accounts before using the app with multiple real students.
 The initial migration no longer creates accounts with known prototype
 passwords. On a fresh database, provision the required `app_users` rows with
 new unique IDs, usernames, display names, and bcrypt hashes before signing in.
+
+
+## Public repository warning
+
+The repository is currently public. Assignment JSON files and all previously
+committed Git history can be read by anyone, including any answer keys still
+present in those files or older commits. Removing keys from student-facing
+application payloads does not make public Git content private. Keep real exam
+content out of public repositories; switch this repository to private and
+rotate/replace any exam material that has already been exposed before using it
+for a real assessment.
