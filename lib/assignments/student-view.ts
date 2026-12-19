@@ -1,7 +1,7 @@
 import type {
   AssignmentDocument,
   AssignmentQuestion,
-   MultipleChoiceQuestion,
+  MultipleChoiceQuestion,
   SingleChoiceQuestion,
   ShortTextQuestion,
   EssayQuestion,
